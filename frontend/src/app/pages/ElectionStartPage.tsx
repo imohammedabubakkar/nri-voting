@@ -10,6 +10,7 @@ import { CountryClockSelector } from '../components/RegionalClockCard';
 import { getCountryElectionStatus, getCountryFlag, addDaysToDate } from '../utils/timezoneUtils';
 import { Time12Input } from '../components/Time12Input';
 import { api } from '../services/api';
+import { resetAllConstituencyVoting } from '../utils/voteUtils';
 
 interface ElectionSchedule {
   date: string;
@@ -64,6 +65,8 @@ export function ElectionStartPage() {
   const [parliamentConstituency, setParliamentConstituency] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [success, setSuccess] = useState(false);
+  const [resetVotes, setResetVotes] = useState(false);
+  const [votesWereReset, setVotesWereReset] = useState(false);
   const [existing, setExisting] = useState<ElectionSchedule | null>(null);
   const [previewCountry, setPreviewCountry] = useState<string>(() => {
     return (typeof localStorage !== 'undefined' && localStorage.getItem('selectedPreviewCountry')) || '';
@@ -204,6 +207,7 @@ export function ElectionStartPage() {
   async function handleStart() {
     const errs = validate();
     if (errs.length) { setErrors(errs); return; }
+    if (resetVotes && !window.confirm('Reset all previous votes and results? This cannot be undone.')) return;
     setErrors([]);
 
     const schedule: ElectionSchedule = {
@@ -225,13 +229,19 @@ export function ElectionStartPage() {
     try {
       const { schedule: saved } = await api.election.setSchedule({
         ...schedule, votingCountry: previewCountry, votingCity: previewCity,
+        resetVotes,
       });
       const sharedSchedule = { ...saved, country: saved.votingCountry, city: saved.votingCity };
       localStorage.setItem('electionSchedule', JSON.stringify(sharedSchedule));
       setExisting(sharedSchedule);
       window.dispatchEvent(new CustomEvent('electionScheduleUpdated', { detail: sharedSchedule }));
+      if (resetVotes) {
+        resetAllConstituencyVoting({ reason: 'New election started' });
+      }
     } catch (error) { setErrors([error instanceof Error ? error.message : 'Could not save election schedule.']); return; }
 
+    setVotesWereReset(resetVotes);
+    setResetVotes(false);
     setSuccess(true);
     setTimeout(() => setSuccess(false), 4000);
   }
@@ -757,7 +767,9 @@ export function ElectionStartPage() {
                 <div>
                   <p className="font-bold text-green-800 text-base">Election has been started successfully!</p>
                   <p className="text-green-700 text-sm mt-0.5">
-                    Voting has been reset to start fresh from first (0 votes) for all candidates in the scheduled constituencies, and all voters are ready to vote.
+                    {votesWereReset
+                      ? 'All previous votes and results have been cleared. Every registered voter can vote again.'
+                      : 'The previous votes and voter eligibility have been preserved.'}
                   </p>
                 </div>
               </div>
@@ -802,6 +814,22 @@ export function ElectionStartPage() {
                 </div>
               </div>
             )}
+
+            <label className="flex items-start gap-3 rounded-xl border-2 border-amber-300 bg-amber-50 p-4 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={resetVotes}
+                onChange={e => setResetVotes(e.target.checked)}
+                className="mt-1 h-4 w-4 accent-orange-600"
+              />
+              <span>
+                <span className="block text-sm font-bold text-amber-900">Reset all previous votes before starting</span>
+                <span className="mt-1 block text-xs text-amber-800">
+                  Clears all saved votes and results for every constituency, and lets all registered voters vote again.
+                  This cannot be undone.
+                </span>
+              </span>
+            </label>
 
             {/* ── START BUTTON ── */}
             <button

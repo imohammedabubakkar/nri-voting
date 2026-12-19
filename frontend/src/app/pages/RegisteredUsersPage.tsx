@@ -164,7 +164,7 @@ export function RegisteredUsersPage() {
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
   const [users, setUsers] = useState<User[]>([]);
-  const [selectedUserId, setSelectedUserId] = useState<number | string | ''>('');
+  const [selectedUserId, setSelectedUserId] = useState('');
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editForm, setEditForm] = useState<User | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | string | null>(null);
@@ -250,7 +250,7 @@ export function RegisteredUsersPage() {
       localStorage.setItem('registeredUsers', JSON.stringify(updated));
     } catch (error) { alert(error instanceof Error ? error.message : 'Could not delete voter.'); return; }
     setDeleteConfirmId(null);
-    if (selectedUserId === id) setSelectedUserId('');
+    if (selectedUserId === String(id)) setSelectedUserId('');
   };
 
   const saveEdit = async () => {
@@ -347,7 +347,7 @@ export function RegisteredUsersPage() {
               <select
                 value={selectedUserId}
                 onChange={(e) => {
-                  const val = e.target.value ? Number(e.target.value) : '';
+                  const val = e.target.value;
                   setSelectedUserId(val);
                   if (val !== '') {
                     setSearchTerm('');
@@ -376,7 +376,7 @@ export function RegisteredUsersPage() {
             }
 
             const isSearching = searchTerm.trim().length > 0;
-            const selectedUser = users.find(u => u.id === selectedUserId);
+            const selectedUser = users.find(u => String(u.id) === selectedUserId);
 
             // 1. Searching by Name, Aadhaar, or Country - Immediately display matching voters
             if (isSearching) {

@@ -169,7 +169,7 @@ function ResultPanel({
                           <p className="font-bold text-blue-900 text-sm">{c.name}</p>
                           {isTop && (
                             <span className="text-xs bg-yellow-500 text-white px-2 py-0.5 rounded-full font-bold">
-                              WINNER
+                              MAJORITY
                             </span>
                           )}
                         </div>

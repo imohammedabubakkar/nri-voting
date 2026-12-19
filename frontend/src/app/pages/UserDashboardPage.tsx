@@ -376,19 +376,7 @@ export function UserDashboardPage() {
     navigate('/user/login');
   };
 
-  // Synchronize currentUser with registeredUsers so any constituency vote reset is immediately reflected
-  const rawCurrentUser = JSON.parse(localStorage.getItem('currentUser') || 'null');
-  const registeredUsers: any[] = JSON.parse(localStorage.getItem('registeredUsers') || '[]');
-  const matchedUser = rawCurrentUser
-    ? registeredUsers.find((u: any) => u.aadhaar && u.aadhaar === rawCurrentUser.aadhaar)
-    : null;
-  const user = matchedUser
-    ? {
-        ...rawCurrentUser,
-        hasVotedAssembly: !!matchedUser.hasVotedAssembly,
-        hasVotedParliament: !!matchedUser.hasVotedParliament,
-      }
-    : rawCurrentUser;
+  const user = JSON.parse(localStorage.getItem('currentUser') || 'null');
 
   const schedule: ElectionSchedule | null = JSON.parse(localStorage.getItem('electionSchedule') || 'null');
 

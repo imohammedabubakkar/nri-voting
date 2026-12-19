@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { ElectionSchedule } from '../models/ElectionSchedule.js';
+import { User } from '../models/User.js';
+import { Vote } from '../models/Vote.js';
 
 // Helper to determine real-time election status
 function computeLiveStatus(schedule: any): 'no_election' | 'not_started' | 'active' | 'ended' {
@@ -58,7 +60,7 @@ export async function setSchedule(req: Request, res: Response, next: NextFunctio
     const {
       date, fromTime, toTime, resultDate, resultTime,
       votingCountry, votingCity, allConstituencies,
-      state, district, assemblyConstituency, parliamentConstituency, status
+      state, district, assemblyConstituency, parliamentConstituency, status, resetVotes
     } = req.body;
 
     if (!date || !fromTime || !toTime) {
@@ -92,10 +94,7 @@ export async function setSchedule(req: Request, res: Response, next: NextFunctio
       }
     }
 
-    // Replace previous schedules or create new
-    await ElectionSchedule.deleteMany({});
-
-    const newSchedule = await ElectionSchedule.create({
+    const scheduleData = {
       date,
       fromTime,
       toTime,
@@ -108,13 +107,41 @@ export async function setSchedule(req: Request, res: Response, next: NextFunctio
       district: district || '',
       assemblyConstituency: assemblyConstituency || '',
       parliamentConstituency: parliamentConstituency || '',
-      status: status || 'active',
       startedAt: new Date(),
-    });
+    };
+
+    let newSchedule;
+    if (resetVotes === true) {
+      await ElectionSchedule.updateMany({}, { $set: { status: 'ended' } });
+      newSchedule = await ElectionSchedule.create({
+        ...scheduleData,
+        status: 'scheduled',
+      });
+
+      await Vote.deleteMany({});
+      await User.updateMany({}, {
+        $set: {
+          hasVotedAssembly: false,
+          hasVotedParliament: false,
+        },
+      });
+
+      await ElectionSchedule.deleteMany({ _id: { $ne: newSchedule._id } });
+      newSchedule.status = status || 'active';
+      await newSchedule.save();
+    } else {
+      await ElectionSchedule.deleteMany({});
+      newSchedule = await ElectionSchedule.create({
+        ...scheduleData,
+        status: status || 'active',
+      });
+    }
 
     res.status(201).json({
       success: true,
-      message: 'Election schedule saved and activated successfully.',
+      message: resetVotes
+        ? 'Previous votes and voter eligibility have been reset. Election schedule activated successfully.'
+        : 'Election schedule saved and activated successfully.',
       schedule: newSchedule,
     });
   } catch (error) {
