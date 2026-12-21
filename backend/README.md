@@ -10,6 +10,7 @@ Production-ready backend API service for the Online Voting & Election Portal bui
 - **Voter Registration & Verification**: Duplicate verification on Aadhaar, Voter ID, and Passport; age eligibility enforcement (`>= 18`).
 - **Candidate Management**: Assembly and Parliament candidacy with party uniqueness constraints.
 - **Election Scheduling**: Schedule management, real-time live window status (`not_started`, `active`, `ended`).
+- **Test-only repeat voting**: Non-production elections can optionally allow another vote after a strict 24-hour cooldown; production always keeps one vote per election.
 - **Secure Secret Ballot**: Cryptographic HMAC voter hashing prevents double voting while ensuring secret vote tallying.
 - **Aggregated Results & Analytics**: Real-time constituency vote counts, percentage breakdown, and voter turnout statistics.
 
@@ -94,6 +95,7 @@ The API will be available at: `http://localhost:5000`
 |---|---|---|
 | `POST` | `/api/votes` | Cast a vote (checks window, eligibility, prevents double vote) |
 | `GET` | `/api/votes/results` | Constituency results with vote counts & percentages |
+| `GET` | `/api/votes/dates` | India calendar dates that have recorded votes |
 | `GET` | `/api/votes/stats` | Admin dashboard overview (turnout %, votes cast) |
 
 ---

@@ -36,6 +36,7 @@ interface ElectionSchedule {
   district: string;
   assemblyConstituency: string;
   parliamentConstituency: string;
+  allowRepeatVoting?: boolean;
   status: 'active' | 'ended' | 'scheduled';
 }
 
@@ -289,7 +290,11 @@ function VoteSection({
               <CheckCircle className="w-10 h-10 text-green-600" />
             </div>
             <h4 className="text-xl font-bold text-green-600 mb-1">Vote Recorded</h4>
-            <p className="text-gray-500 text-sm">You have already cast your vote for this election.</p>
+            <p className="text-gray-500 text-sm">
+              {schedule?.allowRepeatVoting
+                ? 'A repeat test vote is available once 24 hours have passed since your previous vote.'
+                : 'You have already cast your vote for this election.'}
+            </p>
           </div>
         ) : !canVote ? (
           /* Election gate — blocks voting when not active in this country */

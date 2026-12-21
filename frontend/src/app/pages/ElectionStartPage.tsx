@@ -25,6 +25,7 @@ interface ElectionSchedule {
   district: string;
   assemblyConstituency: string;
   parliamentConstituency: string;
+  allowRepeatVoting: boolean;
   status: 'active' | 'ended' | 'scheduled';
   startedAt: number;
 }
@@ -66,6 +67,8 @@ export function ElectionStartPage() {
   const [errors, setErrors] = useState<string[]>([]);
   const [success, setSuccess] = useState(false);
   const [resetVotes, setResetVotes] = useState(false);
+  const [allowRepeatVoting, setAllowRepeatVoting] = useState(false);
+  const [testingOptionsEnabled, setTestingOptionsEnabled] = useState(false);
   const [votesWereReset, setVotesWereReset] = useState(false);
   const [existing, setExisting] = useState<ElectionSchedule | null>(null);
   const [previewCountry, setPreviewCountry] = useState<string>(() => {
@@ -78,8 +81,9 @@ export function ElectionStartPage() {
   const [, setDataRefresh] = useState(0);
 
   useEffect(() => {
-    api.election.getSchedule().then(({ schedule }) => {
-      if (!schedule) { localStorage.removeItem('electionSchedule'); setExisting(null); return; }
+    api.election.getSchedule().then(({ schedule, testingOptionsEnabled: canUseTestingOptions }) => {
+      setTestingOptionsEnabled(canUseTestingOptions);
+      if (!schedule) { localStorage.removeItem('electionSchedule'); setExisting(null); setAllowRepeatVoting(false); return; }
       const shared = { ...schedule, country: schedule.votingCountry, city: schedule.votingCity };
       localStorage.setItem('electionSchedule', JSON.stringify(shared));
       setExisting(shared);
@@ -88,6 +92,7 @@ export function ElectionStartPage() {
       setAllConstituencies(shared.allConstituencies ?? true); setState(shared.state || '');
       setDistrict(shared.district || ''); setAssemblyConstituency(shared.assemblyConstituency || '');
       setParliamentConstituency(shared.parliamentConstituency || '');
+      setAllowRepeatVoting(shared.allowRepeatVoting === true);
     }).catch(error => setErrors([error instanceof Error ? error.message : 'Could not load election schedule.']));
     Promise.all([api.users.getAll(), api.candidates.getAll()]).then(([users, candidates]) => {
       localStorage.setItem('registeredUsers', JSON.stringify(users.users.map((u: any) => ({ ...u, id: u._id }))));
@@ -223,13 +228,14 @@ export function ElectionStartPage() {
       district: allConstituencies ? '' : district,
       assemblyConstituency: allConstituencies ? '' : assemblyConstituency,
       parliamentConstituency: allConstituencies ? '' : parliamentConstituency,
+      allowRepeatVoting,
       status: 'active',
       startedAt: Date.now(),
     };
     try {
       const { schedule: saved } = await api.election.setSchedule({
         ...schedule, votingCountry: previewCountry, votingCity: previewCity,
-        resetVotes,
+        resetVotes, allowRepeatVoting,
       });
       const sharedSchedule = { ...saved, country: saved.votingCountry, city: saved.votingCity };
       localStorage.setItem('electionSchedule', JSON.stringify(sharedSchedule));
@@ -257,6 +263,7 @@ export function ElectionStartPage() {
     setResultDate(''); setResultTime('');
     setState(''); setDistrict(''); setAssemblyConstituency(''); setParliamentConstituency('');
     setAllConstituencies(true);
+    setAllowRepeatVoting(false);
     setPreviewCountry('');
     setPreviewCity('');
     setExisting(null);
@@ -273,6 +280,7 @@ export function ElectionStartPage() {
     setResultDate(''); setResultTime('');
     setState(''); setDistrict(''); setAssemblyConstituency(''); setParliamentConstituency('');
     setAllConstituencies(true);
+    setAllowRepeatVoting(false);
     setPreviewCountry('');
     setPreviewCity('');
     setExisting(null);
@@ -813,6 +821,23 @@ export function ElectionStartPage() {
                   </div>
                 </div>
               </div>
+            )}
+
+            {testingOptionsEnabled && (
+              <label className="flex items-start gap-3 rounded-xl border-2 border-blue-300 bg-blue-50 p-4 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowRepeatVoting}
+                  onChange={e => setAllowRepeatVoting(e.target.checked)}
+                  className="mt-1 h-4 w-4 accent-blue-600"
+                />
+                <span>
+                  <span className="block text-sm font-bold text-blue-900">Allow one test vote every 24 hours</span>
+                  <span className="mt-1 block text-xs text-blue-800">
+                    Testing only. Each voter can cast another vote in the same election after 24 hours. This option is unavailable in production.
+                  </span>
+                </span>
+              </label>
             )}
 
             <label className="flex items-start gap-3 rounded-xl border-2 border-amber-300 bg-amber-50 p-4 cursor-pointer">

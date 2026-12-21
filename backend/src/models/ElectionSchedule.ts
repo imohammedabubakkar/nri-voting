@@ -15,6 +15,7 @@ export interface IElectionSchedule extends Document {
   parliamentConstituency?: string;
   votingCountry?: string;
   votingCity?: string;
+  allowRepeatVoting: boolean;
   status: ScheduleStatus;
   startedAt?: Date;
   createdAt: Date;
@@ -61,6 +62,10 @@ const ElectionScheduleSchema = new Schema<IElectionSchedule>(
       type: String,
       trim: true,
       default: '',
+    },
+    allowRepeatVoting: {
+      type: Boolean,
+      default: false,
     },
     state: {
       type: String,

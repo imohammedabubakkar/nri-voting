@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { config } from './index.js';
+import { Vote } from '../models/Vote.js';
 
 export async function connectDB(): Promise<typeof mongoose> {
   if (!config.mongoUri) {
@@ -27,6 +28,24 @@ export async function connectDB(): Promise<typeof mongoose> {
           console.log(`[Database] Dropped obsolete users index: ${index.name}`);
         }
       }
+    }
+
+    const votesCollection = conn.connection.db?.collection('votes');
+    if (votesCollection) {
+      const indexes = await votesCollection.listIndexes().toArray();
+      for (const index of indexes) {
+        const keys = Object.keys(index.key);
+        if (
+          index.unique &&
+          keys.length === 2 &&
+          keys.includes('voterHash') &&
+          keys.includes('electionType')
+        ) {
+          await votesCollection.dropIndex(index.name);
+          console.log(`[Database] Replaced obsolete unique vote index: ${index.name}`);
+        }
+      }
+      await Vote.createIndexes();
     }
 
     return conn;

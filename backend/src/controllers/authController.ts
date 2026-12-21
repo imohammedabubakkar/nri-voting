@@ -1,9 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import { Admin } from '../models/Admin.js';
 import { User } from '../models/User.js';
+import { Vote } from '../models/Vote.js';
+import { ElectionSchedule } from '../models/ElectionSchedule.js';
 import { generateToken } from '../utils/token.js';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { config } from '../config/index.js';
+import { hashVoter } from '../utils/voterHash.js';
+
+const VOTE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 // Admin Login
 export async function adminLogin(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -139,6 +144,26 @@ export async function getUserProfile(
       res.status(404).json({ success: false, message: 'User not found.' });
       return;
     }
+
+    const schedule = await ElectionSchedule.findOne().sort({ createdAt: -1 });
+    if (config.nodeEnv !== 'production' && schedule?.allowRepeatVoting) {
+      const cooldownEndsAt = new Date(Date.now() - VOTE_COOLDOWN_MS);
+      const [recentAssemblyVote, recentParliamentVote] = await Promise.all([
+        Vote.findOne({
+          voterHash: hashVoter(user.aadhaar, 'assembly'),
+          electionType: 'assembly',
+          votedAt: { $gt: cooldownEndsAt },
+        }).select('_id'),
+        Vote.findOne({
+          voterHash: hashVoter(user.aadhaar, 'parliament'),
+          electionType: 'parliament',
+          votedAt: { $gt: cooldownEndsAt },
+        }).select('_id'),
+      ]);
+      user.hasVotedAssembly = !!recentAssemblyVote;
+      user.hasVotedParliament = !!recentParliamentVote;
+    }
+
     res.json({ success: true, user });
   } catch (error) {
     next(error);

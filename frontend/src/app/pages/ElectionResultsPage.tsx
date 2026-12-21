@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { Layout } from '../components/Layout';
 import {
@@ -41,6 +41,22 @@ interface Candidate {
 const ALL_STATES = Object.keys(DISTRICTS_BY_STATE).sort();
 const selectCls =
   'w-full px-4 py-2.5 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none bg-white text-sm';
+
+const DateCalendar = lazy(() =>
+  import('../components/ui/calendar').then(({ Calendar }) => ({ default: Calendar }))
+);
+
+function formatDateValue(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatDateLabel(date: string) {
+  const [year, month, day] = date.split('-');
+  return `${day}-${month}-${year}`;
+}
 
 function getIndiaDateValue(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
@@ -228,10 +244,18 @@ export function ElectionResultsPage() {
   const [now, setNow] = useState<Date>(new Date());
   const [adminPreviewUnlocked, setAdminPreviewUnlocked] = useState(false);
   const [selectedDate, setSelectedDate] = useState(getIndiaDateValue);
+  const [voteDates, setVoteDates] = useState<string[]>([]);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
 
   useEffect(() => {
-    Promise.all([api.users.getAll(), api.candidates.getAll(), api.election.getSchedule(), api.votes.getResults({ date: selectedDate })])
-      .then(([users, candidates, election, result]) => {
+    Promise.all([
+      api.users.getAll(),
+      api.candidates.getAll(),
+      api.election.getSchedule(),
+      api.votes.getResults({ date: selectedDate }),
+      api.votes.getDates(),
+    ])
+      .then(([users, candidates, election, result, recordedVoteDates]) => {
         localStorage.setItem('registeredUsers', JSON.stringify(users.users.map((u: any) => ({ ...u, id: u._id }))));
         localStorage.setItem('registeredCandidates', JSON.stringify(candidates.candidates.map((c: any) => ({ ...c, id: c._id }))));
         if (election.schedule) localStorage.setItem('electionSchedule', JSON.stringify({ ...election.schedule, country: election.schedule.votingCountry, city: election.schedule.votingCity }));
@@ -243,9 +267,16 @@ export function ElectionResultsPage() {
           for (const candidate of group.candidates) votesData[group.electionType][group.constituency][candidate.candidateId] = candidate.votes;
         }
         localStorage.setItem('votesData', JSON.stringify(votesData));
+        setVoteDates(recordedVoteDates.dates);
         setRefresh(value => value + 1);
       }).catch(error => alert(error instanceof Error ? error.message : 'Could not load shared election results.'));
   }, [selectedDate]);
+
+  const refreshVoteDates = () => {
+    api.votes.getDates()
+      .then(({ dates }) => setVoteDates(dates))
+      .catch(error => alert(error instanceof Error ? error.message : 'Could not refresh election dates.'));
+  };
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -253,7 +284,10 @@ export function ElectionResultsPage() {
   }, []);
 
   useEffect(() => {
-    const handleUpdate = () => setRefresh(r => r + 1);
+    const handleUpdate = () => {
+      setRefresh(r => r + 1);
+      refreshVoteDates();
+    };
     window.addEventListener('storage', handleUpdate);
     window.addEventListener('constituency_vote_reset', handleUpdate);
     return () => {
@@ -558,12 +592,45 @@ export function ElectionResultsPage() {
                     <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">
                       Results Date (India Time)
                     </label>
-                    <input
-                      type="date"
-                      value={selectedDate}
-                      onChange={e => e.target.value && setSelectedDate(e.target.value)}
-                      className={selectCls}
-                    />
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-label="Choose results date"
+                        aria-expanded={datePickerOpen}
+                        onClick={() => setDatePickerOpen(open => !open)}
+                        className={`${selectCls} flex items-center justify-between text-left`}
+                      >
+                        <span>{formatDateLabel(selectedDate)}</span>
+                        <CalendarDays className="w-4 h-4 text-gray-500" />
+                      </button>
+                      {datePickerOpen && (
+                        <div className="absolute left-0 top-full z-30 mt-2 rounded-lg border border-gray-200 bg-white shadow-xl">
+                          <Suspense fallback={<div className="p-3 text-sm text-gray-500">Loading calendar...</div>}>
+                            <DateCalendar
+                              mode="single"
+                              selected={new Date(`${selectedDate}T00:00:00`)}
+                              onSelect={day => {
+                                if (day) {
+                                  setSelectedDate(formatDateValue(day));
+                                  setDatePickerOpen(false);
+                                }
+                              }}
+                              defaultMonth={new Date(`${selectedDate}T00:00:00`)}
+                              modifiers={{
+                                conducted: voteDates.map(date => new Date(`${date}T00:00:00`)),
+                              }}
+                              modifiersClassNames={{
+                                conducted: "relative after:absolute after:bottom-0.5 after:left-1/2 after:h-1.5 after:w-1.5 after:-translate-x-1/2 after:rounded-full after:bg-green-600 after:content-['']",
+                              }}
+                            />
+                          </Suspense>
+                          <div className="flex items-center gap-2 border-t border-gray-100 px-4 py-2 text-xs text-gray-600">
+                            <span className="h-2 w-2 rounded-full bg-green-600" />
+                            Election conducted
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   {/* State */}
                   <div>

@@ -54,9 +54,8 @@ const VoteSchema = new Schema<IVote>(
   }
 );
 
-// DB-level guarantee: A voter can cast at most 1 vote per election type
-VoteSchema.index({ voterHash: 1, electionType: 1 }, { unique: true });
-// Index for fast result aggregation
+// Supports checking each voter's latest vote while allowing configured test votes.
+VoteSchema.index({ voterHash: 1, electionType: 1, votedAt: -1 });
 VoteSchema.index({ electionType: 1, constituency: 1, candidateId: 1 });
 
 export const Vote = mongoose.model<IVote>('Vote', VoteSchema);

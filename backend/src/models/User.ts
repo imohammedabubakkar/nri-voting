@@ -21,6 +21,8 @@ export interface IUser extends Document {
   indianPincode: string;
   hasVotedAssembly: boolean;
   hasVotedParliament: boolean;
+  lastAssemblyVoteAt?: Date | null;
+  lastParliamentVoteAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -136,6 +138,14 @@ const UserSchema = new Schema<IUser>(
     hasVotedParliament: {
       type: Boolean,
       default: false,
+    },
+    lastAssemblyVoteAt: {
+      type: Date,
+      default: null,
+    },
+    lastParliamentVoteAt: {
+      type: Date,
+      default: null,
     },
   },
   {

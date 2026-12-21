@@ -136,6 +136,8 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
+    getDates: () =>
+      request<{ success: boolean; dates: string[] }>('/votes/dates'),
     getResults: (params?: { electionType?: string; state?: string; district?: string; constituency?: string; date?: string }) => {
       const query = new URLSearchParams(params as Record<string, string>).toString();
       return request<{ success: boolean; results: any[] }>(`/votes/results${query ? `?${query}` : ''}`);

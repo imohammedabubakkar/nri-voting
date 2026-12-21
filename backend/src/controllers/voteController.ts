@@ -1,5 +1,4 @@
 import { Request, Response, NextFunction } from 'express';
-import crypto from 'crypto';
 import { Vote } from '../models/Vote.js';
 import { User } from '../models/User.js';
 import { Candidate } from '../models/Candidate.js';
@@ -7,14 +6,9 @@ import { ElectionSchedule } from '../models/ElectionSchedule.js';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { config } from '../config/index.js';
 import { isElectionActiveInCountry } from '../utils/timezone.js';
+import { hashVoter } from '../utils/voterHash.js';
 
-// Anonymize voter identifier for secret ballot
-function hashVoter(aadhaar: string, electionType: string): string {
-  return crypto
-    .createHmac('sha256', config.jwtSecret)
-    .update(`${aadhaar.trim().toLowerCase()}_${electionType}`)
-    .digest('hex');
-}
+const VOTE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 // Cast a vote
 export async function castVote(
@@ -60,14 +54,37 @@ export async function castVote(
       return;
     }
 
-    // 3. Double-voting check
+    // 3. Enforce the election's repeat-voting setting.
     const voteKey = electionType === 'assembly' ? 'hasVotedAssembly' : 'hasVotedParliament';
-    if (voter[voteKey]) {
-      res.status(400).json({
-        success: false,
-        message: `You have already cast your vote for the ${electionType} election. Duplicate voting is prohibited.`,
-      });
-      return;
+    const lastVoteKey = electionType === 'assembly' ? 'lastAssemblyVoteAt' : 'lastParliamentVoteAt';
+    const voterHash = hashVoter(voter.aadhaar, electionType);
+    const now = new Date();
+    const cooldownEndsAt = new Date(now.getTime() - VOTE_COOLDOWN_MS);
+    const allowRepeatVoting =
+      config.nodeEnv !== 'production' && schedule?.allowRepeatVoting === true;
+
+    if (allowRepeatVoting) {
+      const recentVote = await Vote.findOne({
+        voterHash,
+        electionType,
+        votedAt: { $gt: cooldownEndsAt },
+      }).select('_id');
+      if (recentVote) {
+        res.status(400).json({
+          success: false,
+          message: 'You can cast another test vote 24 hours after your previous vote.',
+        });
+        return;
+      }
+    } else {
+      const existingVote = await Vote.findOne({ voterHash, electionType }).select('_id');
+      if (voter[voteKey] || existingVote) {
+        res.status(400).json({
+          success: false,
+          message: `You have already cast your vote for the ${electionType} election. Duplicate voting is prohibited.`,
+        });
+        return;
+      }
     }
 
     // 4. Verify candidate exists
@@ -85,22 +102,58 @@ export async function castVote(
       return;
     }
 
-    // 5. Generate anonymized voter hash (guarantees secret ballot)
-    const voterHash = hashVoter(voter.aadhaar, electionType);
+    // Claim eligibility atomically so concurrent requests cannot both cast.
+    const claimFilter: Record<string, unknown> = { _id: voter._id };
+    if (allowRepeatVoting) {
+      claimFilter.$or = [
+        { [lastVoteKey]: { $exists: false } },
+        { [lastVoteKey]: null },
+        { [lastVoteKey]: { $lte: cooldownEndsAt } },
+      ];
+    } else {
+      claimFilter[voteKey] = { $ne: true };
+    }
 
-    // 6. Record vote
-    await Vote.create({
-      voterHash,
-      candidateId: candidate._id,
-      electionType,
-      state: candidate.state,
-      district: candidate.district,
-      constituency: candidate.constituency,
-    });
+    const previousVoteDate = voter[lastVoteKey];
+    const previousVotedStatus = voter[voteKey];
+    const claimedVoter = await User.findOneAndUpdate(
+      claimFilter,
+      { $set: { [voteKey]: true, [lastVoteKey]: now } },
+      { new: true }
+    );
+    if (!claimedVoter) {
+      res.status(400).json({
+        success: false,
+        message: allowRepeatVoting
+          ? 'You can cast another test vote 24 hours after your previous vote.'
+          : `You have already cast your vote for the ${electionType} election. Duplicate voting is prohibited.`,
+      });
+      return;
+    }
 
-    // 7. Update voter participation status
-    voter[voteKey] = true;
-    await voter.save();
+    // Record the vote after atomically claiming eligibility.
+    try {
+      await Vote.create({
+        voterHash,
+        candidateId: candidate._id,
+        electionType,
+        state: candidate.state,
+        district: candidate.district,
+        constituency: candidate.constituency,
+        votedAt: now,
+      });
+    } catch (error) {
+      const rollbackUpdate: Record<string, unknown> = {
+        $set: { [voteKey]: previousVotedStatus },
+      };
+      if (previousVoteDate) {
+        (rollbackUpdate.$set as Record<string, unknown>)[lastVoteKey] = previousVoteDate;
+      } else {
+        rollbackUpdate.$unset = { [lastVoteKey]: '' };
+      }
+      await User.updateOne({ _id: voter._id, [lastVoteKey]: now }, rollbackUpdate);
+      throw error;
+    }
 
     res.status(201).json({
       success: true,
@@ -108,8 +161,8 @@ export async function castVote(
       voter: {
         id: voter._id,
         name: voter.name,
-        hasVotedAssembly: voter.hasVotedAssembly,
-        hasVotedParliament: voter.hasVotedParliament,
+        hasVotedAssembly: claimedVoter.hasVotedAssembly,
+        hasVotedParliament: claimedVoter.hasVotedParliament,
       },
     });
   } catch (error: any) {
@@ -208,6 +261,34 @@ export async function getResults(req: Request, res: Response, next: NextFunction
     res.json({
       success: true,
       results: formatted,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+// Get India calendar dates that contain at least one recorded vote.
+export async function getVoteDates(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const dates = await Vote.aggregate([
+      { $match: { votedAt: { $type: 'date' } } },
+      {
+        $group: {
+          _id: {
+            $dateToString: {
+              format: '%Y-%m-%d',
+              date: '$votedAt',
+              timezone: '+05:30',
+            },
+          },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]);
+
+    res.json({
+      success: true,
+      dates: dates.map(({ _id }) => _id),
     });
   } catch (error) {
     next(error);

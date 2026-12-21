@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { ElectionSchedule } from '../models/ElectionSchedule.js';
 import { User } from '../models/User.js';
 import { Vote } from '../models/Vote.js';
+import { config } from '../config/index.js';
 
 // Helper to determine real-time election status
 function computeLiveStatus(schedule: any): 'no_election' | 'not_started' | 'active' | 'ended' {
@@ -34,6 +35,7 @@ export async function getSchedule(req: Request, res: Response, next: NextFunctio
         success: true,
         schedule: null,
         liveStatus: 'no_election',
+        testingOptionsEnabled: config.nodeEnv !== 'production',
       });
       return;
     }
@@ -48,6 +50,7 @@ export async function getSchedule(req: Request, res: Response, next: NextFunctio
       success: true,
       schedule,
       liveStatus,
+      testingOptionsEnabled: config.nodeEnv !== 'production',
     });
   } catch (error) {
     next(error);
@@ -60,13 +63,22 @@ export async function setSchedule(req: Request, res: Response, next: NextFunctio
     const {
       date, fromTime, toTime, resultDate, resultTime,
       votingCountry, votingCity, allConstituencies,
-      state, district, assemblyConstituency, parliamentConstituency, status, resetVotes
+      state, district, assemblyConstituency, parliamentConstituency, status, resetVotes,
+      allowRepeatVoting,
     } = req.body;
 
     if (!date || !fromTime || !toTime) {
       res.status(400).json({
         success: false,
         message: 'Election date, start time, and end time are required.',
+      });
+      return;
+    }
+
+    if (allowRepeatVoting === true && config.nodeEnv === 'production') {
+      res.status(403).json({
+        success: false,
+        message: 'Repeat voting is available only in non-production environments for testing.',
       });
       return;
     }
@@ -103,6 +115,7 @@ export async function setSchedule(req: Request, res: Response, next: NextFunctio
       votingCountry: votingCountry || '',
       votingCity: votingCity || '',
       allConstituencies: allConstituencies ?? true,
+      allowRepeatVoting: allowRepeatVoting === true,
       state: state || '',
       district: district || '',
       assemblyConstituency: assemblyConstituency || '',
@@ -123,6 +136,10 @@ export async function setSchedule(req: Request, res: Response, next: NextFunctio
         $set: {
           hasVotedAssembly: false,
           hasVotedParliament: false,
+        },
+        $unset: {
+          lastAssemblyVoteAt: '',
+          lastParliamentVoteAt: '',
         },
       });
 
