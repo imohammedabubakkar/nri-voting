@@ -13,6 +13,7 @@ export interface Candidate {
   partySymbol: string;
   partyAbbr: string;
   partySymbolImage?: string;
+  photo?: string;
   isDefault?: boolean;
 }
 

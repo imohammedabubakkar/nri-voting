@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { Layout } from '../components/Layout';
+import { MAX_PHOTO_SIZE_BYTES, PhotoCropper } from '../components/PhotoCropper';
 import { api } from '../services/api';
 import { ArrowLeft, UserPlus, Pencil, Trash2, X } from 'lucide-react';
 import { DISTRICTS_BY_STATE } from '../data/indiaData';
@@ -23,6 +24,7 @@ export interface Candidate {
   partySymbol: string;
   partyAbbr: string;
   partySymbolImage?: string;
+  photo?: string;
   isDefault?: boolean;
 }
 
@@ -78,6 +80,7 @@ const BLANK_FORM = {
   partySymbol: '',
   partyAbbr: '',
   partySymbolImage: '',
+  photo: '',
 };
 
 const inputCls = 'w-full px-4 py-2.5 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none bg-white text-gray-800';
@@ -92,6 +95,9 @@ export function CandidateRegistrationPage() {
   const [editId, setEditId] = useState<number | string | null>(null);
   const [deleteId, setDeleteId] = useState<number | string | null>(null);
   const [error, setError] = useState('');
+  const [photoError, setPhotoError] = useState('');
+  const [photoSource, setPhotoSource] = useState('');
+  const [photoMimeType, setPhotoMimeType] = useState('image/jpeg');
   const [success, setSuccess] = useState('');
 
   const [filterState, setFilterState] = useState('');
@@ -100,10 +106,11 @@ export function CandidateRegistrationPage() {
   const [filterConstituency, setFilterConstituency] = useState('');
 
   useEffect(() => {
-    Promise.all([api.candidates.getAll(), api.users.getAll()]).then(([candidateResponse, userResponse]) => {
+    Promise.all([api.candidates.getAll({ includePhoto: true }), api.users.getAll()]).then(([candidateResponse, userResponse]) => {
       const stored = candidateResponse.candidates.map((c: any) => ({ ...c, id: c._id }));
-      setCandidates(ensureNotaCandidates(stored as any) as Candidate[]);
-      localStorage.setItem('registeredCandidates', JSON.stringify(stored));
+      const resolved = ensureNotaCandidates(stored as any) as Candidate[];
+      setCandidates(resolved);
+      localStorage.setItem('registeredCandidates', JSON.stringify(resolved.map(({ photo, ...candidate }) => candidate)));
       localStorage.setItem('registeredUsers', JSON.stringify(userResponse.users.map((u: any) => ({ ...u, id: u._id }))));
     }).catch(error => setError(error instanceof Error ? error.message : 'Could not load shared election data.'));
   }, []);
@@ -194,13 +201,44 @@ export function CandidateRegistrationPage() {
 
   function saveToStorage(list: Candidate[]) {
     const withNota = ensureNotaCandidates(list as any);
-    localStorage.setItem('registeredCandidates', JSON.stringify(withNota));
+    localStorage.setItem('registeredCandidates', JSON.stringify(withNota.map(({ photo, ...candidate }) => candidate)));
     setCandidates(withNota as Candidate[]);
+  }
+
+  function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setPhotoSource('');
+    setError('');
+    setPhotoError('');
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      setPhotoError('Candidate photo must be a JPEG or PNG image.');
+      return;
+    }
+    if (file.size >= MAX_PHOTO_SIZE_BYTES) {
+      setPhotoError('Candidate photo must be smaller than 2 MB.');
+      return;
+    }
+
+    setPhotoMimeType(file.type);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setPhotoError('Could not read the selected candidate photo.');
+        return;
+      }
+      setPhotoSource(reader.result);
+    };
+    reader.onerror = () => setPhotoError('Could not read the selected candidate photo.');
+    reader.readAsDataURL(file);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    if (photoError) return setError(photoError);
+    if (photoSource) return setError('Please apply the candidate photo crop before saving.');
     if (!form.electionType) return setError('Please select election type.');
     if (!form.state) return setError('Please select state.');
     if (!form.district) return setError('Please select district.');
@@ -218,7 +256,7 @@ export function CandidateRegistrationPage() {
     if (editId !== null) {
       try {
         await api.candidates.update(String(editId), { ...form, constituency: upperConstituency });
-        const { candidates: fresh } = await api.candidates.getAll();
+        const { candidates: fresh } = await api.candidates.getAll({ includePhoto: true });
         saveToStorage(ensureNotaCandidates(fresh.map((c: any) => ({ ...c, id: c._id })) as any) as Candidate[]);
       } catch (err) { setError(err instanceof Error ? err.message : 'Could not update candidate.'); return; }
       setFilterState(form.state);
@@ -229,7 +267,7 @@ export function CandidateRegistrationPage() {
     } else {
       try {
         await api.candidates.create({ ...form, constituency: upperConstituency });
-        const { candidates: fresh } = await api.candidates.getAll();
+        const { candidates: fresh } = await api.candidates.getAll({ includePhoto: true });
         saveToStorage(ensureNotaCandidates(fresh.map((c: any) => ({ ...c, id: c._id })) as any) as Candidate[]);
       } catch (err) { setError(err instanceof Error ? err.message : 'Could not save candidate.'); return; }
       setFilterState(form.state);
@@ -240,6 +278,8 @@ export function CandidateRegistrationPage() {
     }
 
     setForm({ ...BLANK_FORM });
+    setPhotoError('');
+    setPhotoSource('');
     setEditId(null);
     setShowForm(false);
     setTimeout(() => setSuccess(''), 3000);
@@ -258,17 +298,20 @@ export function CandidateRegistrationPage() {
       partySymbol: c.partySymbol,
       partyAbbr: c.partyAbbr,
       partySymbolImage: c.partySymbolImage || '',
+      photo: c.photo || '',
     });
     setEditId(c.id);
     setShowForm(true);
     setError('');
+    setPhotoError('');
+    setPhotoSource('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function handleDelete(id: number | string) {
     try {
       await api.candidates.delete(String(id));
-      const { candidates: fresh } = await api.candidates.getAll();
+      const { candidates: fresh } = await api.candidates.getAll({ includePhoto: true });
       saveToStorage(ensureNotaCandidates(fresh.map((c: any) => ({ ...c, id: c._id })) as any) as Candidate[]);
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete candidate.'); return; }
     setDeleteId(null);
@@ -281,6 +324,8 @@ export function CandidateRegistrationPage() {
     setEditId(null);
     setShowForm(false);
     setError('');
+    setPhotoError('');
+    setPhotoSource('');
   }
 
   const electionLabel = (t: ElectionType) =>
@@ -382,7 +427,7 @@ export function CandidateRegistrationPage() {
               {/* Add Candidate Button */}
               {!showForm && (
                 <button
-                  onClick={() => { setShowForm(true); setEditId(null); setError(''); setForm({ ...BLANK_FORM, electionType: form.electionType, state: form.state, district: form.district, constituency: form.constituency.trim().toUpperCase() }); }}
+                  onClick={() => { setShowForm(true); setEditId(null); setError(''); setPhotoError(''); setPhotoSource(''); setForm({ ...BLANK_FORM, electionType: form.electionType, state: form.state, district: form.district, constituency: form.constituency.trim().toUpperCase() }); }}
                   disabled={!form.constituency}
                   className="mt-2 px-6 py-2.5 bg-gradient-to-r from-orange-500 to-orange-600 text-white font-bold rounded-lg hover:from-orange-600 hover:to-orange-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-2"
                 >
@@ -417,6 +462,30 @@ export function CandidateRegistrationPage() {
                         className={inputCls}
                         placeholder="Full name of candidate"
                       />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label htmlFor="candidate-photo" className={labelCls}>Candidate Photo</label>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                        {form.photo && (
+                          <img
+                            src={form.photo}
+                            alt={`${form.name || 'Candidate'} photo preview`}
+                            className="w-20 h-20 rounded-lg object-cover border-2 border-blue-200"
+                          />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <input
+                            id="candidate-photo"
+                            type="file"
+                            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                            onChange={handlePhotoChange}
+                            className={inputCls}
+                          />
+                          <p className="text-xs text-gray-500 mt-1">JPEG or PNG, smaller than 2 MB.</p>
+                          {photoError && <p className="text-sm text-red-600 mt-1">{photoError}</p>}
+                        </div>
+                      </div>
                     </div>
 
                     {/* DOB */}
@@ -522,6 +591,23 @@ export function CandidateRegistrationPage() {
                       </div>
                     )}
                   </div>
+
+                  {photoSource && (
+                    <PhotoCropper
+                      source={photoSource}
+                      mimeType={photoMimeType}
+                      onApply={photo => {
+                        set('photo', photo);
+                        setPhotoSource('');
+                        setPhotoError('');
+                      }}
+                      onCancel={() => {
+                        setPhotoSource('');
+                        setPhotoError('');
+                      }}
+                      onError={setPhotoError}
+                    />
+                  )}
 
                   <div className="flex gap-3 mt-6">
                     <button
@@ -771,15 +857,25 @@ function CandidateCard({
     <div className="p-6 bg-white border-t border-orange-200">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-gray-100">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 bg-orange-50 border-2 border-orange-200 rounded-2xl flex items-center justify-center p-2 flex-shrink-0">
-            {candidate.partySymbolImage ? (
+          <div className="w-16 h-16 bg-orange-50 border-2 border-orange-200 rounded-xl flex items-center justify-center overflow-hidden flex-shrink-0">
+            {isNota ? (
+              candidate.partySymbolImage ? (
+                <img
+                  src={candidate.partySymbolImage}
+                  alt="NOTA symbol"
+                  className="w-full h-full object-contain p-2"
+                />
+              ) : (
+                <span className="text-3xl">{candidate.partySymbol}</span>
+              )
+            ) : candidate.photo ? (
               <img
-                src={candidate.partySymbolImage}
-                alt={candidate.partyName || candidate.name}
-                className="w-full h-full object-contain"
+                src={candidate.photo}
+                alt={`${candidate.name}'s candidate photo`}
+                className="w-full h-full object-cover"
               />
             ) : (
-              <span className="text-3xl">{candidate.partySymbol}</span>
+              <span className="text-2xl font-bold text-orange-700">{candidate.name.charAt(0).toUpperCase()}</span>
             )}
           </div>
           <div>

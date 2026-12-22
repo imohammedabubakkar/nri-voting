@@ -4,11 +4,13 @@ import { Layout } from '../components/Layout';
 import { api } from '../services/api';
 import { Search, ArrowLeft, Pencil, Trash2, X, Save, UserCheck } from 'lucide-react';
 import { COUNTRIES, CITIES_BY_COUNTRY, PINCODE_FORMAT } from './CreateUserPage';
+import { MAX_PHOTO_SIZE_BYTES, PhotoCropper } from '../components/PhotoCropper';
 import { DISTRICTS_BY_STATE } from '../data/indiaData';
 
 interface User {
   id: number | string;
   name: string;
+  photo?: string;
   dob?: string;
   age?: string;
   aadhaar: string;
@@ -80,9 +82,13 @@ function UserProfileCard({
     <div className="border-2 border-blue-200 rounded-xl overflow-hidden shadow-sm bg-white">
       <div className="px-6 py-4 bg-gradient-to-r from-blue-900 to-blue-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-full bg-white/20 text-white font-black text-lg flex items-center justify-center flex-shrink-0">
-            {user.name.charAt(0).toUpperCase()}
-          </div>
+          {user.photo ? (
+            <img src={user.photo} alt={`${user.name}'s profile`} className="w-11 h-11 rounded-full object-cover flex-shrink-0" />
+          ) : (
+            <div className="w-11 h-11 rounded-full bg-white/20 text-white font-black text-lg flex items-center justify-center flex-shrink-0">
+              {user.name.charAt(0).toUpperCase()}
+            </div>
+          )}
           <div>
             <h3 className="text-xl font-bold text-white flex items-center gap-2">
               {user.name}
@@ -167,12 +173,15 @@ export function RegisteredUsersPage() {
   const [selectedUserId, setSelectedUserId] = useState('');
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editForm, setEditForm] = useState<User | null>(null);
+  const [editPhotoSource, setEditPhotoSource] = useState('');
+  const [editPhotoMimeType, setEditPhotoMimeType] = useState('image/jpeg');
+  const [editPhotoError, setEditPhotoError] = useState('');
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | string | null>(null);
   useEffect(() => {
-    api.users.getAll().then(({ users: rows }) => {
+    api.users.getAll({ includePhoto: true }).then(({ users: rows }) => {
       const normalized = rows.map((u: any) => ({ ...u, id: u._id }));
       setUsers(normalized);
-      localStorage.setItem('registeredUsers', JSON.stringify(normalized));
+      localStorage.setItem('registeredUsers', JSON.stringify(normalized.map(({ photo, ...user }: User) => user)));
     }).catch(error => alert(error instanceof Error ? error.message : 'Could not load voters from MongoDB.'));
   }, []);
 
@@ -185,11 +194,43 @@ export function RegisteredUsersPage() {
   const openEdit = (user: User) => {
     setEditingUser(user);
     setEditForm({ ...user });
+    setEditPhotoSource('');
+    setEditPhotoError('');
   };
 
   const closeEdit = () => {
     setEditingUser(null);
     setEditForm(null);
+    setEditPhotoSource('');
+    setEditPhotoError('');
+  };
+
+  const handleEditPhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setEditPhotoSource('');
+    setEditPhotoError('');
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      setEditPhotoError('Photo must be a JPEG or PNG image.');
+      return;
+    }
+    if (file.size >= MAX_PHOTO_SIZE_BYTES) {
+      setEditPhotoError('Photo must be smaller than 2 MB.');
+      return;
+    }
+
+    setEditPhotoMimeType(file.type);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setEditPhotoError('Could not read the selected photo.');
+        return;
+      }
+      setEditPhotoSource(reader.result);
+    };
+    reader.onerror = () => setEditPhotoError('Could not read the selected photo.');
+    reader.readAsDataURL(file);
   };
 
   const setField = (field: keyof User) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -244,10 +285,10 @@ export function RegisteredUsersPage() {
   const deleteUser = async (id: number | string) => {
     try {
       await api.users.delete(String(id));
-      const { users: rows } = await api.users.getAll();
+      const { users: rows } = await api.users.getAll({ includePhoto: true });
       const updated = rows.map((u: any) => ({ ...u, id: u._id }));
       setUsers(updated);
-      localStorage.setItem('registeredUsers', JSON.stringify(updated));
+      localStorage.setItem('registeredUsers', JSON.stringify(updated.map(({ photo, ...user }: User) => user)));
     } catch (error) { alert(error instanceof Error ? error.message : 'Could not delete voter.'); return; }
     setDeleteConfirmId(null);
     if (selectedUserId === String(id)) setSelectedUserId('');
@@ -255,6 +296,14 @@ export function RegisteredUsersPage() {
 
   const saveEdit = async () => {
     if (!editForm) return;
+    if (editPhotoSource) {
+      setEditPhotoError('Please apply the photo crop before saving.');
+      return;
+    }
+    if (editPhotoError) {
+      alert(editPhotoError);
+      return;
+    }
     const VOTER_ID_REGEX = /^[A-Z]{3}[0-9]{7}$/;
     if (editForm.voterId && !VOTER_ID_REGEX.test(editForm.voterId.trim())) {
       alert('Voter ID must be 3 capital letters followed by 7 numbers (e.g. ABC1234567).');
@@ -268,10 +317,10 @@ export function RegisteredUsersPage() {
     try {
       const { id: _id, ...updates } = editForm;
       await api.users.update(String(editForm.id), updates);
-      const { users: rows } = await api.users.getAll();
+      const { users: rows } = await api.users.getAll({ includePhoto: true });
       const updated = rows.map((u: any) => ({ ...u, id: u._id }));
       setUsers(updated);
-      localStorage.setItem('registeredUsers', JSON.stringify(updated));
+      localStorage.setItem('registeredUsers', JSON.stringify(updated.map(({ photo, ...user }: User) => user)));
     } catch (error) { alert(error instanceof Error ? error.message : 'Could not update voter.'); return; }
     const current = JSON.parse(localStorage.getItem('currentUser') || 'null');
     if (current && current.id === editForm.id) {
@@ -503,6 +552,58 @@ export function RegisteredUsersPage() {
                     className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none" />
                 </div>
               </div>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                {editForm.photo ? (
+                  <img
+                    src={editForm.photo}
+                    alt={`${editForm.name}'s profile`}
+                    className="w-20 h-20 rounded-full object-cover border-2 border-orange-200"
+                  />
+                ) : (
+                  <div className="w-20 h-20 rounded-full bg-orange-100 text-orange-700 flex items-center justify-center text-xl font-bold">
+                    {editForm.name.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <label htmlFor="edit-voter-photo" className="block text-sm font-semibold text-gray-700 mb-1">
+                    Voter Photo
+                  </label>
+                  <input
+                    id="edit-voter-photo"
+                    type="file"
+                    accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                    onChange={handleEditPhotoChange}
+                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-orange-500 focus:outline-none"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">JPEG or PNG, smaller than 2 MB.</p>
+                  {editPhotoError && <p className="text-sm text-red-600 mt-1">{editPhotoError}</p>}
+                  {editForm.photo && (
+                    <button
+                      type="button"
+                      onClick={() => setEditForm(prev => prev ? { ...prev, photo: '' } : prev)}
+                      className="text-xs text-red-600 hover:text-red-800 mt-1"
+                    >
+                      Remove photo
+                    </button>
+                  )}
+                </div>
+              </div>
+              {editPhotoSource && (
+                <PhotoCropper
+                  source={editPhotoSource}
+                  mimeType={editPhotoMimeType}
+                  onApply={photo => {
+                    setEditForm(prev => prev ? { ...prev, photo } : prev);
+                    setEditPhotoSource('');
+                    setEditPhotoError('');
+                  }}
+                  onCancel={() => {
+                    setEditPhotoSource('');
+                    setEditPhotoError('');
+                  }}
+                  onError={setEditPhotoError}
+                />
+              )}
 
               <h4 className="font-bold text-blue-900 border-b pb-1">Identity Information</h4>
               <div className="grid md:grid-cols-2 gap-4">

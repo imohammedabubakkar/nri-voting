@@ -31,6 +31,7 @@ interface Candidate {
   partySymbol: string;
   partyAbbr: string;
   partySymbolImage?: string;
+  photo?: string;
   constituency: string;
   electionType: string;
   state?: string;
@@ -166,17 +167,25 @@ function ResultPanel({
                         </span>
                       </div>
 
-                      {/* Party symbol */}
-                      <div className="w-14 h-14 flex-shrink-0 bg-gray-50 border-2 border-gray-200 rounded-xl flex items-center justify-center overflow-hidden">
-                        {PARTY_SYMBOL_IMAGES[c.partyName] || c.partySymbolImage ? (
+                      <div className="flex flex-shrink-0 items-center gap-2">
+                        {c.photo && (
                           <img
-                            src={PARTY_SYMBOL_IMAGES[c.partyName] || c.partySymbolImage}
-                            alt={c.partyName}
-                            className="w-11 h-11 object-contain"
+                            src={c.photo}
+                            alt={`${c.name}'s candidate photo`}
+                            className="w-14 h-14 rounded-xl border-2 border-gray-200 object-cover"
                           />
-                        ) : (
-                          <span className="text-2xl">{c.partySymbol}</span>
                         )}
+                        <div className="w-14 h-14 bg-gray-50 border-2 border-gray-200 rounded-xl flex items-center justify-center overflow-hidden">
+                          {PARTY_SYMBOL_IMAGES[c.partyName] || c.partySymbolImage ? (
+                            <img
+                              src={PARTY_SYMBOL_IMAGES[c.partyName] || c.partySymbolImage}
+                              alt={`${c.partyName} symbol`}
+                              className="w-11 h-11 object-contain"
+                            />
+                          ) : (
+                            <span className="text-2xl">{c.partySymbol}</span>
+                          )}
+                        </div>
                       </div>
 
                       {/* Candidate name + party + bar */}
@@ -246,6 +255,10 @@ export function ElectionResultsPage() {
   const [selectedDate, setSelectedDate] = useState(getIndiaDateValue);
   const [voteDates, setVoteDates] = useState<string[]>([]);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [candidateRecords, setCandidateRecords] = useState<Candidate[]>(() =>
+    JSON.parse(localStorage.getItem('registeredCandidates') || '[]')
+  );
+  const [candidatePhotos, setCandidatePhotos] = useState<Record<string, string>>({});
 
   useEffect(() => {
     Promise.all([
@@ -257,7 +270,10 @@ export function ElectionResultsPage() {
     ])
       .then(([users, candidates, election, result, recordedVoteDates]) => {
         localStorage.setItem('registeredUsers', JSON.stringify(users.users.map((u: any) => ({ ...u, id: u._id }))));
-        localStorage.setItem('registeredCandidates', JSON.stringify(candidates.candidates.map((c: any) => ({ ...c, id: c._id }))));
+      const normalizedCandidates = candidates.candidates.map((c: any) => ({ ...c, id: c._id }));
+      const resolvedCandidates = ensureNotaCandidates(normalizedCandidates as any) as Candidate[];
+      setCandidateRecords(resolvedCandidates);
+      localStorage.setItem('registeredCandidates', JSON.stringify(resolvedCandidates.map(({ photo, ...candidate }) => candidate)));
         if (election.schedule) localStorage.setItem('electionSchedule', JSON.stringify({ ...election.schedule, country: election.schedule.votingCountry, city: election.schedule.votingCity }));
         else localStorage.removeItem('electionSchedule');
         const votesData: Record<string, Record<string, Record<string, number>>> = {};
@@ -271,6 +287,43 @@ export function ElectionResultsPage() {
         setRefresh(value => value + 1);
       }).catch(error => alert(error instanceof Error ? error.message : 'Could not load shared election results.'));
   }, [selectedDate]);
+
+  useEffect(() => {
+    const requests = [
+      filterAssembly
+        ? api.candidates.getAll({
+            includePhoto: true,
+            electionType: 'assembly',
+            state: filterState || undefined,
+            constituency: filterAssembly,
+          })
+        : Promise.resolve({ candidates: [] }),
+      filterParliament
+        ? api.candidates.getAll({
+            includePhoto: true,
+            electionType: 'parliament',
+            state: filterState || undefined,
+            constituency: filterParliament,
+          })
+        : Promise.resolve({ candidates: [] }),
+    ];
+    let active = true;
+    Promise.all(requests)
+      .then(responses => {
+        if (!active) return;
+        const photos: Record<string, string> = {};
+        responses.flatMap(response => response.candidates).forEach((candidate: any) => {
+          if (candidate.photo) photos[String(candidate._id || candidate.id)] = candidate.photo;
+        });
+        setCandidatePhotos(photos);
+      })
+      .catch(error => {
+        if (active) alert(error instanceof Error ? error.message : 'Could not load candidate photos.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [filterAssembly, filterParliament, filterState]);
 
   const refreshVoteDates = () => {
     api.votes.getDates()
@@ -301,8 +354,7 @@ export function ElectionResultsPage() {
   const todayInIndia = getIndiaDateValue(now);
 
   const allUsers: RegisteredUser[] = JSON.parse(localStorage.getItem('registeredUsers') || '[]');
-  const rawCandidates: Candidate[] = JSON.parse(localStorage.getItem('registeredCandidates') || '[]');
-  const allCandidates: Candidate[] = ensureNotaCandidates(rawCandidates as any) as Candidate[];
+  const allCandidates = candidateRecords;
   const votesData: Record<string, Record<string, Record<string, number>>> = JSON.parse(
     localStorage.getItem('votesData') || '{}'
   );
@@ -363,11 +415,15 @@ export function ElectionResultsPage() {
 
   // Candidates for selected constituencies
   const assemblyCandidates = filterAssembly
-    ? allCandidates.filter(c => c.electionType === 'assembly' && c.constituency === filterAssembly)
+    ? allCandidates
+        .filter(c => c.electionType === 'assembly' && c.constituency === filterAssembly)
+        .map(c => ({ ...c, photo: candidatePhotos[String(c.id)] || c.photo }))
     : [];
 
   const parliamentCandidates = filterParliament
-    ? allCandidates.filter(c => c.electionType === 'parliament' && c.constituency === filterParliament)
+    ? allCandidates
+        .filter(c => c.electionType === 'parliament' && c.constituency === filterParliament)
+        .map(c => ({ ...c, photo: candidatePhotos[String(c.id)] || c.photo }))
     : [];
 
   const showResults = filterAssembly || filterParliament;

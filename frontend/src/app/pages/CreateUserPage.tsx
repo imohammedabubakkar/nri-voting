@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Layout } from '../components/Layout';
+import { MAX_PHOTO_SIZE_BYTES, PhotoCropper } from '../components/PhotoCropper';
 import { api } from '../services/api';
 import { Save, ArrowLeft, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { DISTRICTS_BY_STATE } from '../data/indiaData';
@@ -262,6 +263,10 @@ function calculateAge(dob: string): string {
 
 export function CreateUserPage() {
   const navigate = useNavigate();
+  const [photo, setPhoto] = useState('');
+  const [photoSource, setPhotoSource] = useState('');
+  const [photoMimeType, setPhotoMimeType] = useState('image/jpeg');
+  const [photoError, setPhotoError] = useState('');
 
   const [form, setForm] = useState({
     name: '', dob: '', age: '',
@@ -273,6 +278,37 @@ export function CreateUserPage() {
 
   const [dupErrors, setDupErrors] = useState({ aadhaar: '', voterId: '', passport: '' });
   const [submitError, setSubmitError] = useState('');
+
+  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setPhotoSource('');
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      setPhoto('');
+      setPhotoError('Photo must be a JPEG or PNG image.');
+      return;
+    }
+    if (file.size >= MAX_PHOTO_SIZE_BYTES) {
+      setPhoto('');
+      setPhotoError('Photo must be smaller than 2 MB.');
+      return;
+    }
+
+    setPhoto('');
+    setPhotoError('');
+    setPhotoMimeType(file.type);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setPhotoError('Could not read the selected photo.');
+        return;
+      }
+      setPhotoSource(reader.result);
+    };
+    reader.onerror = () => setPhotoError('Could not read the selected photo.');
+    reader.readAsDataURL(file);
+  };
 
   const age = form.age ? parseInt(form.age) : null;
   const ageIneligible = age !== null && age < 18;
@@ -416,6 +452,14 @@ export function CreateUserPage() {
       setSubmitError('Please enter a valid date of birth.');
       return;
     }
+    if (photoError) {
+      setSubmitError(photoError);
+      return;
+    }
+    if (photoSource) {
+      setSubmitError('Please apply the photo crop before submitting.');
+      return;
+    }
 
     if (!VOTER_ID_REGEX.test(form.voterId.trim())) {
       setSubmitError('Voter ID must be 3 capital letters followed by 7 numbers (e.g., ABC1234567).');
@@ -438,13 +482,16 @@ export function CreateUserPage() {
       assemblyConstituency: form.assemblyConstituency,
       parliamentConstituency: form.parliamentConstituency,
       indianPincode: form.indianPincode,
+      photo,
       hasVotedAssembly: false,
       hasVotedParliament: false,
     };
     try {
       const result = await api.users.create(newUser);
       const users = JSON.parse(localStorage.getItem('registeredUsers') || '[]');
-      localStorage.setItem('registeredUsers', JSON.stringify([...users, { ...result.user, id: result.user._id }]));
+      const updatedUsers = [...users, { ...result.user, id: result.user._id }]
+        .map(({ photo, ...user }) => user);
+      localStorage.setItem('registeredUsers', JSON.stringify(updatedUsers));
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Could not save voter to MongoDB.');
       return;
@@ -503,6 +550,46 @@ export function CreateUserPage() {
                   )}
                 </div>
               </div>
+              <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-4">
+                {photo && (
+                  <img
+                    src={photo}
+                    alt="Voter photo preview"
+                    className="w-20 h-20 rounded-full object-cover border-2 border-orange-200"
+                  />
+                )}
+                <div className="flex-1 min-w-0">
+                  <label htmlFor="voter-photo" className="block text-sm font-semibold text-gray-700 mb-2">
+                    Voter Photo
+                  </label>
+                  <input
+                    id="voter-photo"
+                    type="file"
+                    accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                    onChange={handlePhotoChange}
+                    className={inputCls}
+                  />
+                  <p className="text-xs text-gray-500 mt-1">JPEG or PNG, smaller than 2 MB.</p>
+                  {photoError && <p className="text-sm text-red-600 mt-1">{photoError}</p>}
+                  {photo && <p className="text-xs text-green-700 mt-1">Photo ready.</p>}
+                </div>
+              </div>
+              {photoSource && (
+                <PhotoCropper
+                  source={photoSource}
+                  mimeType={photoMimeType}
+                  onApply={croppedPhoto => {
+                    setPhoto(croppedPhoto);
+                    setPhotoSource('');
+                    setPhotoError('');
+                  }}
+                  onCancel={() => {
+                    setPhotoSource('');
+                    setPhotoError('');
+                  }}
+                  onError={setPhotoError}
+                />
+              )}
             </div>
 
             {/* Identity Information */}

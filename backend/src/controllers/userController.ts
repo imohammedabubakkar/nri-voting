@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { User } from '../models/User.js';
+import { getImageValidationError } from '../utils/imageValidation.js';
 
 // Calculate age from date string (YYYY-MM-DD)
 function calculateAge(dob: string): number {
@@ -49,7 +50,9 @@ export async function getUsers(req: Request, res: Response, next: NextFunction):
       ];
     }
 
-    const users = await User.find(query).sort({ createdAt: -1 });
+    const usersQuery = User.find(query);
+    if (req.query.includePhoto !== 'true') usersQuery.select('-photo');
+    const users = await usersQuery.sort({ createdAt: -1 });
 
     res.json({
       success: true,
@@ -101,7 +104,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
       name, dob, aadhaar, voterId, passport,
       country, currentPlace, currentAddress, currentPincode,
       indianAddress, indianState, indianDistrict, indianPlace,
-      assemblyConstituency, parliamentConstituency, indianPincode,
+      assemblyConstituency, parliamentConstituency, indianPincode, photo,
     } = req.body;
 
     // Validate required fields
@@ -110,6 +113,12 @@ export async function createUser(req: Request, res: Response, next: NextFunction
         success: false,
         message: 'Missing mandatory registration fields. Name, DOB, Aadhaar, Voter ID, Country, State, and District are required.',
       });
+      return;
+    }
+
+    const photoValidationError = getImageValidationError(photo);
+    if (photoValidationError) {
+      res.status(400).json({ success: false, message: photoValidationError });
       return;
     }
 
@@ -166,6 +175,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
 
     const newUser = await User.create({
       name: name.trim(),
+      photo: photo || '',
       dob: dob.trim(),
       age,
       aadhaar: aadhaar.trim(),
@@ -216,6 +226,14 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
   try {
     const { id } = req.params;
     const updates = { ...req.body };
+
+    if (Object.prototype.hasOwnProperty.call(updates, 'photo')) {
+      const photoValidationError = getImageValidationError(updates.photo);
+      if (photoValidationError) {
+        res.status(400).json({ success: false, message: photoValidationError });
+        return;
+      }
+    }
 
     if (updates.dob) {
       updates.age = calculateAge(updates.dob);

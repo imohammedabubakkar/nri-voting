@@ -18,6 +18,7 @@ interface Candidate {
   partySymbol: string;
   partyAbbr: string;
   partySymbolImage?: string;
+  photo?: string;
   constituency: string;
   electionType: string;
   state: string;
@@ -213,6 +214,17 @@ function CandidateCard({ c, selectedId, onSelect }: {
             <CheckCircle className="w-5 h-5 text-white" />
           </div>
         )}
+        {c.photo && (
+          <img
+            src={c.photo}
+            alt={`${c.name}'s candidate photo`}
+            className="w-20 h-20 mx-auto object-cover border-2 border-gray-200 rounded-lg mb-3"
+          />
+        )}
+        <h4 className="font-bold text-blue-900 text-center text-sm mb-0.5">{c.name}</h4>
+        <p className="text-xs text-gray-500 text-center mb-3">
+          {c.partyName}{c.partyAbbr ? ` (${c.partyAbbr})` : ''}
+        </p>
         <div className="w-20 h-20 mx-auto bg-gray-50 border-2 border-gray-200 rounded-lg flex items-center justify-center mb-3 overflow-hidden">
           {c.partySymbolImage ? (
             <img src={c.partySymbolImage} alt={c.partyName} className="w-16 h-16 object-contain" />
@@ -220,8 +232,6 @@ function CandidateCard({ c, selectedId, onSelect }: {
             <span className="text-4xl">{c.partySymbol}</span>
           )}
         </div>
-        <h4 className="font-bold text-blue-900 text-center text-sm mb-0.5">{c.name}</h4>
-        <p className="text-xs text-gray-500 text-center mb-3">{c.partyAbbr || c.partyName}</p>
         <div className={`w-full py-1.5 rounded-lg font-semibold text-sm text-center ${
           isSelected ? 'bg-green-600 text-white' : 'bg-blue-900 text-white'
         }`}>
@@ -361,15 +371,44 @@ export function UserDashboardPage() {
   const [selectedParliamentId, setSelectedParliamentId] = useState<number | null>(null);
   const [assemblyCandidates, setAssemblyCandidates] = useState<Candidate[]>([]);
   const [parliamentCandidates, setParliamentCandidates] = useState<Candidate[]>([]);
+  const [allCandidates, setAllCandidates] = useState<Candidate[]>([]);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
 
   useEffect(() => {
-    Promise.all([api.auth.getUserProfile(), api.election.getSchedule(), api.candidates.getAll()])
-      .then(([profile, election, candidates]) => {
+    Promise.all([api.auth.getUserProfile(), api.election.getSchedule()])
+      .then(async ([profile, election]) => {
+        const assemblyConstituency = profile.user.assemblyConstituency;
+        const parliamentConstituency = profile.user.parliamentConstituency || profile.user.constituency;
+        const [assemblyResponse, parliamentResponse] = await Promise.all([
+          assemblyConstituency
+            ? api.candidates.getAll({
+                includePhoto: true,
+                electionType: 'assembly',
+                state: profile.user.indianState,
+                district: profile.user.indianDistrict,
+                constituency: assemblyConstituency,
+              })
+            : Promise.resolve({ candidates: [] }),
+          parliamentConstituency
+            ? api.candidates.getAll({
+                includePhoto: true,
+                electionType: 'parliament',
+                state: profile.user.indianState,
+                constituency: parliamentConstituency,
+              })
+            : Promise.resolve({ candidates: [] }),
+        ]);
         localStorage.setItem('currentUser', JSON.stringify({ ...profile.user, id: profile.user._id }));
         if (election.schedule) localStorage.setItem('electionSchedule', JSON.stringify({ ...election.schedule, country: election.schedule.votingCountry, city: election.schedule.votingCity }));
         else localStorage.removeItem('electionSchedule');
-        localStorage.setItem('registeredCandidates', JSON.stringify(candidates.candidates.map((c: any) => ({ ...c, id: c._id }))));
+        const candidateRows = [...assemblyResponse.candidates, ...parliamentResponse.candidates]
+          .map((c: any) => ({ ...c, id: c._id }));
+        const candidatePhotos = new Map(candidateRows.map((candidate: Candidate) => [candidate.id, candidate.photo]));
+        const resolvedCandidates = ensureNotaCandidates(
+          candidateRows.map(({ photo, ...candidate }: Candidate) => candidate) as any,
+        ).map(candidate => ({ ...candidate, photo: candidatePhotos.get(candidate.id) }));
+        setAllCandidates(resolvedCandidates);
+        localStorage.setItem('registeredCandidates', JSON.stringify(resolvedCandidates.map(({ photo, ...candidate }) => candidate)));
         setTick(value => value + 1);
       }).catch(error => console.error('Could not refresh data from MongoDB:', error));
   }, []);
@@ -412,8 +451,7 @@ export function UserDashboardPage() {
 
   useEffect(() => {
     if (!user) return;
-    const stored: Candidate[] = JSON.parse(localStorage.getItem('registeredCandidates') || '[]');
-    const resolved = ensureNotaCandidates(stored as any);
+    const resolved = allCandidates;
 
     const assemblyFiltered = resolved.filter(
       c => c.electionType === 'assembly' && c.constituency?.trim().toUpperCase() === user.assemblyConstituency?.trim().toUpperCase()
@@ -428,7 +466,7 @@ export function UserDashboardPage() {
     // If no candidate is assigned to parliament constituency, do not show NOTA either!
     const hasRealParliament = parliamentFiltered.some(c => !isNotaCandidate(c));
     setParliamentCandidates(hasRealParliament ? parliamentFiltered : []);
-  }, [tick, user?.assemblyConstituency, user?.parliamentConstituency]);
+  }, [allCandidates, tick, user?.assemblyConstituency, user?.parliamentConstituency]);
 
   if (!user) {
     return (
@@ -489,11 +527,24 @@ export function UserDashboardPage() {
         {/* Voter Info */}
         <div className="bg-white rounded-lg shadow-xl p-8 border-t-4 border-orange-500">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-            <div>
-              <h2 className="text-3xl font-bold text-blue-900">Voter Dashboard</h2>
-              <p className="text-gray-500 text-sm mt-0.5">
-                Welcome, <span className="font-semibold text-gray-800">{user.name}</span>
-              </p>
+            <div className="flex items-center gap-4">
+              {user.photo ? (
+                <img
+                  src={user.photo}
+                  alt={`${user.name}'s profile`}
+                  className="w-24 h-24 rounded-lg object-cover border-2 border-orange-200 flex-shrink-0"
+                />
+              ) : (
+                <div className="w-24 h-24 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center flex-shrink-0">
+                  <User className="w-10 h-10" />
+                </div>
+              )}
+              <div>
+                <h2 className="text-3xl font-bold text-blue-900">Voter Dashboard</h2>
+                <p className="text-gray-500 text-sm mt-0.5">
+                  Welcome, <span className="font-semibold text-gray-800">{user.name}</span>
+                </p>
+              </div>
             </div>
             <button
               onClick={() => setShowLogoutModal(true)}

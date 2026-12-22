@@ -14,6 +14,7 @@ export interface ICandidate extends Document {
   partySymbol: string;
   partyAbbr: string;
   partySymbolImage?: string;
+  photo?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -74,6 +75,10 @@ const CandidateSchema = new Schema<ICandidate>(
       type: String,
       default: '',
       trim: true,
+    },
+    photo: {
+      type: String,
+      default: '',
     },
   },
   {

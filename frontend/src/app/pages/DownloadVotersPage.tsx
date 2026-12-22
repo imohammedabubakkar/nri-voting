@@ -7,6 +7,7 @@ import { ArrowLeft, Download, Search } from 'lucide-react';
 interface RegisteredUser {
   id: number | string;
   name: string;
+  photo?: string;
   dob?: string;
   aadhaar?: string;
   country?: string;
@@ -62,7 +63,7 @@ export function DownloadVotersPage() {
   const [allUsers, setAllUsers] = useState<RegisteredUser[]>([]);
 
   useEffect(() => {
-    api.users.getAll().then(({ users }) => setAllUsers(users.map((u: any) => ({ ...u, id: u._id }))));
+    api.users.getAll({ includePhoto: true }).then(({ users }) => setAllUsers(users.map((u: any) => ({ ...u, id: u._id }))));
   }, []);
 
   const countryOptions = Array.from(new Set(allUsers.map(u => u.country).filter(Boolean))) as string[];
@@ -90,6 +91,7 @@ export function DownloadVotersPage() {
     const rows = filteredUsers.map((u, i) => `
       <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}">
         <td>${i + 1}</td>
+        <td>${u.photo ? `<img src="${u.photo}" alt="Voter photo" style="width:36px;height:36px;object-fit:cover;">` : '—'}</td>
         <td>${u.name || '—'}</td>
         <td>${formatDobToDDMMYYYY(u.dob)}</td>
         <td>${u.country || '—'}</td>
@@ -126,6 +128,7 @@ export function DownloadVotersPage() {
           <thead>
             <tr style="background:linear-gradient(to right,#FF9933,#138808);color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;">
               <th style="padding:6px 4px;text-align:left;border:1px solid rgba(255,255,255,0.3);">#</th>
+              <th style="padding:6px 4px;text-align:left;border:1px solid rgba(255,255,255,0.3);">Photo</th>
               <th style="padding:6px 4px;text-align:left;border:1px solid rgba(255,255,255,0.3);">Name</th>
               <th style="padding:6px 4px;text-align:left;border:1px solid rgba(255,255,255,0.3);">Date of Birth</th>
               <th style="padding:6px 4px;text-align:left;border:1px solid rgba(255,255,255,0.3);">Country</th>
@@ -138,7 +141,7 @@ export function DownloadVotersPage() {
             </tr>
           </thead>
           <tbody>
-            ${rows || '<tr><td colspan="10" style="text-align:center;padding:16px;color:#999;">No records found.</td></tr>'}
+            ${rows || '<tr><td colspan="11" style="text-align:center;padding:16px;color:#999;">No records found.</td></tr>'}
           </tbody>
         </table>
         <div style="margin-top:14px;padding-top:8px;border-top:2px solid #138808;display:flex;justify-content:space-between;font-size:7.5pt;color:#555;">
@@ -258,6 +261,7 @@ export function DownloadVotersPage() {
                       <thead>
                         <tr className="bg-gradient-to-r from-orange-500 to-green-600 text-white">
                           <th className="px-4 py-2.5 text-left font-semibold whitespace-nowrap">#</th>
+                          <th className="px-4 py-2.5 text-left font-semibold whitespace-nowrap">Photo</th>
                           <th className="px-4 py-2.5 text-left font-semibold whitespace-nowrap">Name</th>
                           <th className="px-4 py-2.5 text-left font-semibold whitespace-nowrap">Date of Birth</th>
                           <th className="px-4 py-2.5 text-left font-semibold whitespace-nowrap">Country</th>
@@ -272,7 +276,7 @@ export function DownloadVotersPage() {
                       <tbody>
                         {filteredUsers.length === 0 ? (
                           <tr>
-                            <td colSpan={10} className="px-4 py-10 text-center text-gray-500">
+                            <td colSpan={11} className="px-4 py-10 text-center text-gray-500">
                               No voters found for {filterCountry} ({filterPlace}).
                             </td>
                           </tr>
@@ -280,6 +284,17 @@ export function DownloadVotersPage() {
                           filteredUsers.map((u, i) => (
                             <tr key={u.id} className={`border-b hover:bg-yellow-50 ${i % 2 === 0 ? 'bg-white' : 'bg-gray-50'}`}>
                               <td className="px-4 py-3 text-gray-500">{i + 1}</td>
+                              <td className="px-4 py-2">
+                                {u.photo ? (
+                                  <img
+                                    src={u.photo}
+                                    alt={`${u.name}'s profile`}
+                                    className="w-10 h-10 object-cover border border-gray-200"
+                                  />
+                                ) : (
+                                  <span className="text-gray-400">—</span>
+                                )}
+                              </td>
                               <td className="px-4 py-3 font-semibold text-blue-900 whitespace-nowrap">{u.name || '—'}</td>
                               <td className="px-4 py-3 text-gray-700 whitespace-nowrap font-mono">{formatDobToDDMMYYYY(u.dob)}</td>
                               <td className="px-4 py-3 text-gray-700 whitespace-nowrap">{u.country || '—'}</td>

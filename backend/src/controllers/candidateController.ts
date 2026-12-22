@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { Candidate } from '../models/Candidate.js';
+import { getImageValidationError } from '../utils/imageValidation.js';
 
 // Get candidates with filters
 export async function getCandidates(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -29,7 +30,7 @@ export async function getCandidates(req: Request, res: Response, next: NextFunct
       ...query,
       partyAbbr: { $ne: 'NOTA' },
       partyName: { $ne: 'None of the Above' },
-    });
+    }).select('electionType state district constituency partyAbbr partyName');
     await Promise.all(realCandidates.map(candidate => Candidate.updateOne(
       {
         electionType: candidate.electionType,
@@ -48,7 +49,9 @@ export async function getCandidates(req: Request, res: Response, next: NextFunct
       { upsert: true },
     )));
 
-    const candidates = await Candidate.find(query).sort({ name: 1 });
+    const candidatesQuery = Candidate.find(query);
+    if (req.query.includePhoto !== 'true') candidatesQuery.select('-photo');
+    const candidates = await candidatesQuery.sort({ name: 1 });
 
     res.json({
       success: true,
@@ -79,7 +82,7 @@ export async function createCandidate(req: Request, res: Response, next: NextFun
   try {
     const {
       name, dob, age, electionType, state, district,
-      constituency, partyName, partySymbol, partyAbbr, partySymbolImage
+      constituency, partyName, partySymbol, partyAbbr, partySymbolImage, photo
     } = req.body;
 
     if (!name || !dob || !electionType || !state || !district || !constituency || !partyName) {
@@ -87,6 +90,12 @@ export async function createCandidate(req: Request, res: Response, next: NextFun
         success: false,
         message: 'Name, DOB, election type, state, district, constituency, and party are required.',
       });
+      return;
+    }
+
+    const photoValidationError = getImageValidationError(photo);
+    if (photoValidationError) {
+      res.status(400).json({ success: false, message: photoValidationError });
       return;
     }
 
@@ -119,6 +128,7 @@ export async function createCandidate(req: Request, res: Response, next: NextFun
       partySymbol: partySymbol ? partySymbol.trim() : '',
       partyAbbr: partyAbbr ? partyAbbr.trim() : '',
       partySymbolImage: partySymbolImage ? partySymbolImage.trim() : '',
+      photo: photo || '',
     });
 
     res.status(201).json({
@@ -136,6 +146,14 @@ export async function updateCandidate(req: Request, res: Response, next: NextFun
   try {
     const { id } = req.params;
     const updates = req.body;
+
+    if (Object.prototype.hasOwnProperty.call(updates, 'photo')) {
+      const photoValidationError = getImageValidationError(updates.photo);
+      if (photoValidationError) {
+        res.status(400).json({ success: false, message: photoValidationError });
+        return;
+      }
+    }
 
     // Check for party uniqueness if changing party or constituency
     if (updates.partyName || updates.constituency) {
